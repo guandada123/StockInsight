@@ -1,6 +1,6 @@
 {
   "name": "stockinsight-pro",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "StockInsight Pro — A股量化分析桌面端",
   "private": true,
   "type": "module",
