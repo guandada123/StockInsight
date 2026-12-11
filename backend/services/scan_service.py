@@ -38,7 +38,9 @@ def _last_bar_date(kline) -> date | None:
         ts = pd.Timestamp(raw)
         if pd.isna(ts):
             return None
-        return ts.date()
+        # 不用 ts.date()：pandas 存根把它标成 Any，mypy no-any-return 会红；
+        # 显式构造既满足类型，也把「只取年月日」的意图写死。
+        return date(ts.year, ts.month, ts.day)
     except (ValueError, TypeError, IndexError):
         return None
 
