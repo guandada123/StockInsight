@@ -10,6 +10,7 @@
     stock_analyzer 的行情/K线/量化打分全部 mock，保证离线可重复。
 """
 
+from datetime import date, timedelta
 from unittest.mock import MagicMock, patch
 
 import pandas as pd
@@ -31,11 +32,18 @@ def isolated_tracker(monkeypatch):
     return tracker
 
 
-def _kline_df(rows: int = 30) -> pd.DataFrame:
-    """构造一份行数可控的 K 线 DataFrame"""
+def _kline_df(rows: int = 30, last_offset_days: int = 0) -> pd.DataFrame:
+    """构造一份行数可控的 K 线 DataFrame。
+
+    日期以「今天 - last_offset_days」为最后一根、向前连续推算并升序排列。
+    默认偏移 0 → 最后一根是今天，无论当天是交易日还是周末都不算陈旧；
+    传大偏移（如 30）即为陈旧样本。
+    """
+    end = date.today() - timedelta(days=last_offset_days)
+    dates = [(end - timedelta(days=rows - 1 - i)).isoformat() for i in range(rows)]
     return pd.DataFrame(
         {
-            "日期": [f"2026-01-{i:02d}" for i in range(1, rows + 1)],
+            "日期": dates,
             "开盘": [10.0] * rows,
             "最高": [11.0] * rows,
             "最低": [9.0] * rows,
@@ -118,6 +126,26 @@ class TestIsKlineValid:
     def test_many_rows_is_valid(self):
         assert svc._is_kline_valid(_kline_df(60)) is True
 
+    def test_stale_dates_are_invalid(self):
+        """行数够但日期陈旧 → 无效（旧实现只判长度，会放行这类数据）"""
+        assert svc._is_kline_valid(_kline_df(30, last_offset_days=30)) is False
+
+    def test_index_based_dates_supported(self):
+        """没有「日期」列时退回索引取最后一根日期"""
+        df = _kline_df(20).set_index("日期")
+        assert svc._is_kline_valid(df) is True
+
+    def test_state_distinguishes_stale_from_insufficient(self):
+        """陈旧与不足必须可区分：一个该提示补数据，一个该提示换数据源"""
+        assert svc._kline_state(_kline_df(5)) == "insufficient"
+        assert svc._kline_state(_kline_df(30, last_offset_days=30)) == "stale"
+        assert svc._kline_state(_kline_df(30)) == "ok"
+
+    def test_missing_date_column_never_yields_ok(self):
+        """无日期列时绝不判 ok（拿到的是 1970，落 stale；方向是安全的一侧）"""
+        df = _kline_df(30).drop(columns=["日期"])
+        assert svc._kline_state(df) != "ok"
+
 
 # ════════════════════════════════════════════════════
 # run_batch_scan
@@ -162,6 +190,37 @@ class TestRunBatchScan:
         assert row["resistance"] == "—"
         assert row["score"] == "—"
         assert row["error"] is None
+
+    async def test_stale_kline_rejected(self, isolated_tracker):
+        """陈旧 K 线不产出指标，并留 stale_kline 标记供上层计数（disc-20261203-01）"""
+        task_id = await isolated_tracker.create("t", total_items=1)
+
+        with _patch_analyzer_ok(kline=_kline_df(30, last_offset_days=30)):
+            await svc.run_batch_scan(task_id, ["600519"])
+
+        row = (await isolated_tracker.get(task_id)).event.result["results"][0]
+        assert row["trend"] == "数据不足(陈旧K线)"
+        assert row["error"] == "stale_kline"
+        assert row["support"] == "—"
+        assert row["resistance"] == "—"
+        assert row["score"] == "—"
+
+    async def test_stale_check_is_not_vacuous(self, isolated_tracker):
+        """负控：停用新鲜度判据后，同一条陈旧样本必须不再被判 stale。
+
+        若去掉校验本用例仍通过，说明 test_stale_kline_rejected 是恒绿的假防护。
+        """
+        task_id = await isolated_tracker.create("t", total_items=1)
+
+        with (
+            _patch_analyzer_ok(kline=_kline_df(30, last_offset_days=30)),
+            patch.object(svc, "_expected_last_bar_date", return_value=date(1970, 1, 1)),
+        ):
+            await svc.run_batch_scan(task_id, ["600519"])
+
+        row = (await isolated_tracker.get(task_id)).event.result["results"][0]
+        assert row["error"] is None
+        assert row["trend"] == "上涨"
 
     async def test_single_failure_is_isolated(self, isolated_tracker):
         """一只股票行情异常时只记录该条 error，不影响其余股票"""
