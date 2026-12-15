@@ -1,7 +1,7 @@
 # StockInsight Pro — 开发工具链
 # 用法: make setup / make lint / make test / make ci / make dev
 
-PYTHON := python3
+PYTHON := $(if $(wildcard .venv/bin/python),.venv/bin/python,python3)
 PIP_INSTALL := $(PYTHON) -m pip install
 PYTEST := $(PYTHON) -m pytest
 MIRROR := -i https://pypi.tuna.tsinghua.edu.cn/simple --trusted-host pypi.tuna.tsinghua.edu.cn
