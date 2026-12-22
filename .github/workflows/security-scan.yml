@@ -49,8 +49,12 @@ jobs:
         run: pip install pip-audit
       # 审计 requirements.lock（可复现口径 = 锁文件里记录的版本集合）。
       # 阻塞式：锁文件存在已知漏洞即红（修复 = 升级对应 pin，一行改动）。
+      # 2026-12-22 窄豁免（用户 14:40 批 A）：两条新披露漏洞上游暂无修复版本（与 stockinsight-ci.yml 同口径）——
+      #   CVE-2026-92786 lightgbm 4.6.0（OSV last_affected 4.7.0，4.7.0 即最新版）
+      #   CVE-2026-137940 pillow 13.0.0（OSV 12-22 公告，last_affected 13.0.0，即最新版）
+      # 复查条件：OSV 出现 fixed 事件即升级并删除对应 --ignore-vuln；不新增其它豁免。
       - name: pip-audit (lock)
-        run: pip-audit -r requirements.lock --progress-spinner off -f json -o pip-audit-report.json
+        run: pip-audit -r requirements.lock --progress-spinner off -f json -o pip-audit-report.json --ignore-vuln CVE-2026-92786 --ignore-vuln CVE-2026-137940
       - name: Upload report
         if: always()
         uses: actions/upload-artifact@v7

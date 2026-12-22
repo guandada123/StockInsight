@@ -212,8 +212,13 @@ jobs:
         run: bandit -r backend/ backend/services/ stock_analyzer/ -ll --skip B101 --exclude '*/tests/*'
       # 2026-10-11：原 safety 3.x 需账号鉴权 → 产出空报告却被 Summary 显示成「0 漏洞」（静默失效+假 0）。
       # 换 pip-audit（免费无鉴权），审计锁文件的可复现口径，阻塞式。
+      # 2026-12-22 窄豁免（用户 14:40 批 A）：两条新披露漏洞上游暂无修复版本，升级无解——
+      #   CVE-2026-92786 lightgbm 4.6.0（OSV 标 last_affected 4.7.0，4.7.0 即最新版）
+      #   CVE-2026-137940 pillow 13.0.0（OSV 12-22 公告，last_affected 13.0.0，即最新版）
+      # 复查条件：上游发布修复版（OSV 出现 fixed 事件）即升级并删掉对应 --ignore-vuln 行；
+      # 不新增其它豁免（基线只减不增）。可达性：仓内无 pred_contrib/shap、无 PIL/ImageMath 引用。
       - name: pip-audit (dependency scan)
-        run: pip-audit -r requirements.lock --progress-spinner off
+        run: pip-audit -r requirements.lock --progress-spinner off --ignore-vuln CVE-2026-92786 --ignore-vuln CVE-2026-137940
       - name: npm audit（基线豁免式）
         run: |
           npm ci
