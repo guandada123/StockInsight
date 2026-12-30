@@ -165,11 +165,12 @@ async def run_batch_scan(task_id: str, codes: list[str]):
                     "resistance": resistance,
                     "score": score,
                     "error": row_error,
+                    "kline_state": state,
                 }
             )
         except Exception as e:
             logger.exception("batch_scan_failed: code=%s", code)
-            results.append({"code": code, "name": code, "error": str(e)})
+            results.append({"code": code, "name": code, "error": str(e), "kline_state": "error"})
 
         pct = round(i / total * 100, 1)
         await tracker.update(
@@ -179,10 +180,48 @@ async def run_batch_scan(task_id: str, codes: list[str]):
             completed_items=i,
         )
 
+    # 批次级覆盖度闸门（2026-12-30，disc-20261225-01）：
+    # 单行三态（ok/stale/insufficient）只能标记个别股票；当 stale/不足/异常过半时
+    # 仍报 "completed" 会让用户把大面积过期行情当成完成扫描（外部事故：59% 标的
+    # 停更 4 个交易日仍全绿）。total>=20 且 ok_ratio<0.5 → 整体标 failed 并写明原因。
+    stale_count = sum(
+        1 for r in results if r.get("kline_state") == "stale" or r.get("error") == "stale_kline"
+    )
+    ok_count = sum(
+        1
+        for r in results
+        if r.get("kline_state") == "ok"
+        or (
+            r.get("kline_state") is None
+            and r.get("error") is None
+            and "数据不足" not in str(r.get("trend", ""))
+        )
+    )
+    ok_ratio = (ok_count / total) if total > 0 else 1.0
+    stale_ratio = (stale_count / total) if total > 0 else 0.0
+    failure_reason = None
+    if total >= 20 and ok_ratio < 0.5:
+        status = "failed"
+        failure_reason = (
+            f"批次覆盖度不足：有效行情 {ok_count}/{total}（ok_ratio={ok_ratio:.2f} < 0.5，"
+            f"stale_kline={stale_count}，stale_ratio={stale_ratio:.2f}）"
+        )
+        message = f"扫描失败：{failure_reason}"
+    else:
+        status = "completed"
+        message = f"扫描完成：{total} 只股票"
     await tracker.update(
         task_id,
         progress=100,
-        message=f"扫描完成：{total} 只股票",
-        status="completed",
-        result={"codes": [r["code"] for r in results], "results": results},
+        message=message,
+        status=status,
+        result={
+            "codes": [r["code"] for r in results],
+            "results": results,
+            "ok_ratio": round(ok_ratio, 4),
+            "stale_ratio": round(stale_ratio, 4),
+            "ok_count": ok_count,
+            "total": total,
+            "failure_reason": failure_reason,
+        },
     )

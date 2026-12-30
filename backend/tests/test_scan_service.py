@@ -317,3 +317,54 @@ class TestRunBatchScan:
 
         row = (await isolated_tracker.get(task_id)).event.result["results"][0]
         assert row["pe"] == "—"
+
+
+# ════════════════════════════════════════════════════
+# 批次覆盖度闸门（2026-12-30，disc-20261225-01）
+# ════════════════════════════════════════════════════
+
+
+@pytest.mark.asyncio
+class TestBatchCoverageGate:
+    """ok_ratio<0.5（≥20 只批量）时不得报 completed：必须 failed + 写入 ok_ratio/stale_ratio/原因。"""
+
+    async def test_majority_stale_batch_marks_failed(self, isolated_tracker):
+        codes = [f"6000{i:02d}" for i in range(20)]
+        stale_codes = set(codes[:16])  # 20 只中 16 只 stale → ok_ratio=0.2
+
+        def kline_for(code, n):
+            return _kline_df(30, last_offset_days=30) if code in stale_codes else _kline_df(30)
+
+        task_id = await isolated_tracker.create("批量扫描", total_items=len(codes))
+        with _patch_analyzer_ok():
+            with patch("stock_analyzer.cache.cached_kline", side_effect=kline_for):
+                await svc.run_batch_scan(task_id, codes)
+
+        task = await isolated_tracker.get(task_id)
+        assert task.event.status == "failed"
+        result = task.event.result
+        assert result["ok_ratio"] <= 0.3
+        assert result["stale_ratio"] >= 0.8
+        assert result["ok_count"] == 4 and result["total"] == 20
+        assert "覆盖度不足" in (result["failure_reason"] or "")
+        assert "扫描失败" in task.event.message
+
+    async def test_all_ok_batch_completes_with_ratio(self, isolated_tracker):
+        codes = [f"6000{i:02d}" for i in range(20)]
+        task_id = await isolated_tracker.create("批量扫描", total_items=len(codes))
+        with _patch_analyzer_ok():
+            await svc.run_batch_scan(task_id, codes)
+        task = await isolated_tracker.get(task_id)
+        assert task.event.status == "completed"
+        assert task.event.result["ok_ratio"] == 1.0
+        assert task.event.result["stale_ratio"] == 0.0
+        assert task.event.result["failure_reason"] is None
+
+    async def test_small_all_failed_batch_stays_completed(self, isolated_tracker):
+        """小批量（<20 且非全 stale）保持兼容：全失败 2 只仍 completed（既有行为）。"""
+        task_id = await isolated_tracker.create("t", total_items=2)
+        with patch("stock_analyzer.fetcher.sina_real_time", side_effect=RuntimeError("down")):
+            await svc.run_batch_scan(task_id, ["600519", "000001"])
+        task = await isolated_tracker.get(task_id)
+        assert task.event.status == "completed"
+        assert task.event.result["ok_ratio"] == 0.0
