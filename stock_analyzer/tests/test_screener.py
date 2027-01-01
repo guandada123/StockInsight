@@ -3,6 +3,7 @@
 import json
 import os
 import tempfile
+from datetime import datetime
 from unittest.mock import MagicMock, PropertyMock, patch
 
 import pandas as pd
@@ -725,5 +726,5 @@ class TestSaveScreenerResult:
                 with patch("builtins.open") as mock_open:
                     saved = save_screener_result(df)
         assert saved is not None
-        # 路径应包含日期
-        assert "screener_2026" in saved
+        # 路径应包含当天日期（与 save_screener_result 同用 datetime.now，跨年不过期）
+        assert f"screener_{datetime.now():%Y%m%d}" in saved
