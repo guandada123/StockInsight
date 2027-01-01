@@ -1,5 +1,10 @@
 # automation-1784555575881 — StockInsight 收盘选股扫描
 
+## 2027-01-01 本次执行
+周五但**元旦休市（非交易日）** → L3 pre-hook Gate3 命中（`is_trading_day=false`，`2027元旦休市`，gates_failed=1）+ 交易日门禁 `is_trading_day.py` rc=1 → 按规则跳过扫描，未执行 cli.py，无结果文件、无 daily_scores。
+DB readback：`date='2027-01-01'` = **0 行**（无节假日污染）✅；最新仍为 `logs/scan_mainboard_20261231_1535.json`，`date='2026-12-31'` = 338 行完好（12-30=337 / 12-29=282 / 12-28=284 / 12-25=297）。
+「无 `结果已保存`」+「daily_scores=0」字面满足异常条件但属**非交易日跳过**，非故障 → **判定正常，未推送飞书**（非交易日先例一致）。L3 post-hook：`✅ 正常完成 (duration=0s)`。下一交易日自动恢复扫描。
+
 ## 2026-12-31 本次执行
 周四交易日。L3 pre-hook Gate3 通过（`is_trading_day=true`，gates_failed=0）；交易日门禁 rc=0。宿主侧 `/opt/homebrew/bin/python3.12 cli.py scan --mode mainboard --top-n 20`（带 `PYTHONPATH=.../.deps`），**244s（4min）**，退出码 0。
 结果 `logs/scan_mainboard_20261231_1535.json`（2,521,341B），`已写入 daily_scores: 338 条`；DB readback `date='2026-12-31'`=**338 行** ✅（对照 12-30=337 / 12-29=282 / 12-28=284 / 12-25=297）。
